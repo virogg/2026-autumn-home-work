@@ -183,6 +183,9 @@ public class JournaledDao implements Dao<String> {
         writeLock.lock();
         try {
             Path directory = filePath.getParent();
+            if (directory == null) {
+                return false;
+            }
             return !journalFailed
                     && journal.getChannel().isOpen()
                     && Files.isDirectory(directory)

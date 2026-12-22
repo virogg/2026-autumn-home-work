@@ -6,12 +6,15 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.NoSuchElementException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
 import company.vk.edu.distrib.compute.Dao;
+import company.vk.edu.distrib.compute.moderation.LinkCreatedEvent;
+import company.vk.edu.distrib.compute.sanya239.moderation.LinkModerationClient;
 
 @SuppressWarnings("PMD.GodClass")
 public class HttpHandler implements com.sun.net.httpserver.HttpHandler {
@@ -29,10 +32,12 @@ public class HttpHandler implements com.sun.net.httpserver.HttpHandler {
 
     private final Dao<String> linkDao;
     private final Dao<String> accountDao;
+    private final LinkModerationClient moderation;
 
-    public HttpHandler(Dao<String> linkDao, Dao<String> accountDao) {
+    public HttpHandler(Dao<String> linkDao, Dao<String> accountDao, LinkModerationClient moderation) {
         this.linkDao = linkDao;
         this.accountDao = accountDao;
+        this.moderation = moderation;
     }
 
     @Override
@@ -119,6 +124,9 @@ public class HttpHandler implements com.sun.net.httpserver.HttpHandler {
             id = randomId();
         } while (findLink(id) != null);
         linkDao.upsert(id, link);
+        if (moderation != null) {
+            moderation.publish(new LinkCreatedEvent(id, link, Instant.now()));
+        }
 
         String shortLink = "http://localhost:" + exchange.getLocalAddress().getPort() + "/" + id;
         respond(exchange, 201, shortLink);
