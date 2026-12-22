@@ -15,6 +15,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.zip.CRC32;
 
@@ -31,8 +32,8 @@ public final class PersistentByteDao implements Dao<byte[]> {
     private final ConcurrentMap<String, byte[]> data = new ConcurrentHashMap<>();
     private final FileChannel lockFile;
     private final FileChannel journal;
-    private boolean closed;
-    private boolean failed;
+    private final AtomicBoolean closed = new AtomicBoolean();
+    private final AtomicBoolean failed = new AtomicBoolean();
     private boolean writeFailed;
 
     public PersistentByteDao(Path directory) throws IOException {
@@ -57,18 +58,13 @@ public final class PersistentByteDao implements Dao<byte[]> {
 
     @Override
     public byte[] get(String key) throws IOException {
-        operations.lock();
-        try {
-            requireKey(key);
-            ensureOpen();
-            byte[] value = data.get(key);
-            if (value == null) {
-                throw new NoSuchElementException("No value for key " + key);
-            }
-            return value.clone();
-        } finally {
-            operations.unlock();
+        requireKey(key);
+        ensureOpen();
+        byte[] value = data.get(key);
+        if (value == null) {
+            throw new NoSuchElementException("No value for key " + key);
         }
+        return value.clone();
     }
 
     @Override
@@ -101,7 +97,7 @@ public final class PersistentByteDao implements Dao<byte[]> {
     public boolean isWritable() {
         operations.lock();
         try {
-            return !closed && !failed && !writeFailed && journal.isOpen() && lockFile.isOpen()
+            return !closed.get() && !failed.get() && !writeFailed && journal.isOpen() && lockFile.isOpen()
                     && Files.isWritable(directory) && Files.isWritable(directory.resolve("kv.log"));
         } finally {
             operations.unlock();
@@ -112,10 +108,9 @@ public final class PersistentByteDao implements Dao<byte[]> {
     public void close() throws IOException {
         operations.lock();
         try {
-            if (closed) {
+            if (closed.getAndSet(true)) {
                 return;
             }
-            closed = true;
             try (lockFile) {
                 journal.close();
             }
@@ -125,7 +120,7 @@ public final class PersistentByteDao implements Dao<byte[]> {
     }
 
     private void ensureOpen() throws IOException {
-        if (closed || failed || !journal.isOpen()) {
+        if (closed.get() || failed.get() || !journal.isOpen()) {
             throw new IOException("Storage is closed or unavailable");
         }
     }
@@ -153,7 +148,7 @@ public final class PersistentByteDao implements Dao<byte[]> {
                 journal.position(start);
                 journal.force(true);
             } catch (IOException rollbackFailure) {
-                failed = true;
+                failed.set(true);
                 e.addSuppressed(rollbackFailure);
             }
             throw e;
